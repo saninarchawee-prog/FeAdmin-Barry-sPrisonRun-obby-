@@ -1,9 +1,9 @@
 --[[
-    Project: Custom Admin GUI with Command Bar + Chat Command (Remake IY Style)
+    Project: Custom Admin GUI with Command Bar + Chat Command + Shared Admin System
     Target: Mobile / Delta Executor Compatible
-    Commands: ;cmd, punch, unpunch, freeze, fire, unfire, esp, unesp, gun, kill,
-              loopkill, unloopkill, fling, loopfling, unloopfling, god, speed,
-              jumppower, noclip, fullbright, rejoin
+    Commands: ;cmd, admin, unadmin, killtrap, unkilltrap, punch, unpunch, freeze,
+              fire, unfire, esp, unesp, gun, kill, loopkill, unloopkill, fling,
+              loopfling, unloopfling, god, speed, jumppower, noclip, fullbright, rejoin
 ]]
 
 if _G.CustomAdminBarLoaded then
@@ -27,12 +27,19 @@ if _G.ChatCmdConn then
     _G.ChatCmdConn:Disconnect()
     _G.ChatCmdConn = nil
 end
+if _G.AdminChatConns then
+    for _, conn in pairs(_G.AdminChatConns) do if conn then conn:Disconnect() end end
+end
 
 _G.LoopKillConnections = {}
 _G.LoopFlingConnections = {}
 _G.ESPConnections = {}
+_G.AdminChatConns = {}
+_G.AdminUsers = {}
+_G.KillTrapParts = _G.KillTrapParts or {}
 _G.FireActive = false
 _G.FireTargetMode = "other"
+_G.FireExcludeSelf = false
 _G.ESPEnabled = false
 _G.PunchClosed = false
 
@@ -101,7 +108,7 @@ CommandBox.Position = UDim2.new(0, 40, 0, 0)
 CommandBox.Size = UDim2.new(1, -90, 1, 0)
 CommandBox.ClearTextOnFocus = false
 CommandBox.Font = Enum.Font.Gotham
-CommandBox.PlaceholderText = "Type in GUI or Chat, e.g. ;cmd, kill other..."
+CommandBox.PlaceholderText = "Type in GUI or Chat, e.g. ;cmd, admin other..."
 CommandBox.PlaceholderColor3 = Color3.fromRGB(120, 120, 120)
 CommandBox.Text = ""
 CommandBox.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -117,6 +124,129 @@ CloseBtn.Font = Enum.Font.GothamBold
 CloseBtn.Text = "X"
 CloseBtn.TextColor3 = Color3.fromRGB(255, 80, 80)
 CloseBtn.TextSize = 14
+
+-- ==========================================
+-- Get HitRemoteEvent Helper
+-- ==========================================
+local function GetHitRemote()
+    local shopFolder = ReplicatedStorage:FindFirstChild("ShopAssetsFolder")
+    local assetRemotes = shopFolder and shopFolder:FindFirstChild("AssetRemotes")
+    local batonRemotes = assetRemotes and assetRemotes:FindFirstChild("BatonRemotes")
+    return batonRemotes and batonRemotes:FindFirstChild("HitRemote")
+end
+
+-- ==========================================
+-- KillTrap System (killtrap / unkilltrap)
+-- ==========================================
+local function KillPlayerWithRemote(targetChar)
+    local HitRemoteEvent = GetHitRemote()
+    if not HitRemoteEvent or not targetChar then return end
+
+    local hrp = targetChar:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    local args = {
+        "BasicBaton",
+        hrp.CFrame,
+        {
+            BlockDamage = 15,
+            HasIdleVFX = false,
+            Damage = math.huge,
+            SwingSound = "rbxassetid://9113305619",
+            DefaultDamage = 10,
+            Force = 25,
+            ImpactSound = {
+                "rbxassetid://6931263860"
+            },
+            AnimationName = "WeaponAnimation",
+            PassiveAbility = false,
+            TargetSound = {
+                "rbxassetid://9117969717"
+            },
+            Name = "BasicBaton",
+            PassiveChance = 5,
+            SpecialBuildup = 12,
+            LoopSound = false
+        },
+        targetChar,
+        false,
+        false,
+        false
+    }
+    pcall(function()
+        HitRemoteEvent:FireServer(unpack(args))
+    end)
+end
+
+local function RestoreSingleKillTrap(part)
+    local data = _G.KillTrapParts[part]
+    if data then
+        if data.TouchConn then
+            data.TouchConn:Disconnect()
+        end
+        if part and part.Parent then
+            part.Color = data.OriginalColor
+            part.Material = data.OriginalMaterial
+            part.Transparency = data.OriginalTransparency
+        end
+        _G.KillTrapParts[part] = nil
+    end
+end
+
+local function UnKillTrapAll()
+    for part, _ in pairs(_G.KillTrapParts) do
+        RestoreSingleKillTrap(part)
+    end
+    _G.KillTrapParts = {}
+end
+
+local function SetKillTrapTarget()
+    local target = Mouse.Target
+    if not target or not target:IsA("BasePart") then return end
+
+    local myChar = LocalPlayer.Character
+    if myChar and target:IsDescendantOf(myChar) then return end
+
+    if _G.KillTrapParts[target] then
+        RestoreSingleKillTrap(target)
+    end
+
+    local originalColor = target.Color
+    local originalMaterial = target.Material
+    local originalTransparency = target.Transparency
+
+    target.Color = Color3.fromRGB(255, 0, 0)
+    target.Material = Enum.Material.Neon
+    target.Transparency = 0.25
+
+    local hitCooldown = {}
+    local touchConn = target.Touched:Connect(function(hitPart)
+        if not hitPart or not hitPart.Parent then return end
+        local touchedChar = hitPart:FindFirstAncestorOfClass("Model")
+        if not touchedChar then return end
+
+        local touchedPlayer = Players:GetPlayerFromCharacter(touchedChar)
+        if not touchedPlayer or touchedPlayer == LocalPlayer then return end
+
+        local hum = touchedChar:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health <= 0 then return end
+
+        if not hitCooldown[touchedPlayer] then
+            hitCooldown[touchedPlayer] = true
+            KillPlayerWithRemote(touchedChar)
+            task.delay(0.35, function()
+                hitCooldown[touchedPlayer] = nil
+            end)
+        end
+    end)
+
+    _G.KillTrapParts[target] = {
+        OriginalColor = originalColor,
+        OriginalMaterial = originalMaterial,
+        OriginalTransparency = originalTransparency,
+        TouchConn = touchConn
+    }
+end
 
 -- ==========================================
 -- ESP System (Highlight + Name Tag)
@@ -203,16 +333,6 @@ local function EnableESP()
 
     local joinConn = Players.PlayerAdded:Connect(HookPlayer)
     table.insert(_G.ESPConnections, joinConn)
-end
-
--- ==========================================
--- Get HitRemoteEvent Helper
--- ==========================================
-local function GetHitRemote()
-    local shopFolder = ReplicatedStorage:FindFirstChild("ShopAssetsFolder")
-    local assetRemotes = shopFolder and shopFolder:FindFirstChild("AssetRemotes")
-    local batonRemotes = assetRemotes and assetRemotes:FindFirstChild("BatonRemotes")
-    return batonRemotes and batonRemotes:FindFirstChild("HitRemote")
 end
 
 -- ==========================================
@@ -405,24 +525,6 @@ local function EnablePunch()
         end
     end)
 end
-
-CloseBtn.MouseButton1Click:Connect(function()
-    _G.FireActive = false
-    DisablePunch()
-    if _G.ChatCmdConn then
-        _G.ChatCmdConn:Disconnect()
-        _G.ChatCmdConn = nil
-    end
-    if _G.LoopKillConnections then
-        for _, conn in pairs(_G.LoopKillConnections) do if conn then conn:Disconnect() end end
-    end
-    if _G.LoopFlingConnections then
-        for _, conn in pairs(_G.LoopFlingConnections) do if conn then conn:Disconnect() end end
-    end
-    DisableESP()
-    ScreenGui:Destroy()
-    _G.CustomAdminBarLoaded = nil
-end)
 
 -- ==========================================
 -- Command List Window (;cmd)
@@ -697,14 +799,19 @@ local function GiveGun()
     end)
 end
 
-local function GetTargets(targetStr)
+-- ==========================================
+-- Target Resolver (supports excludeSelf for delegated admins)
+-- ==========================================
+local function GetTargets(targetStr, excludeSelf)
     local targets = {}
     if not targetStr or targetStr == "" then return targets end
     targetStr = string.lower(targetStr)
 
     if targetStr == "all" then
         for _, player in ipairs(Players:GetPlayers()) do
-            table.insert(targets, player)
+            if not (excludeSelf and player == LocalPlayer) then
+                table.insert(targets, player)
+            end
         end
     elseif targetStr == "other" or targetStr == "others" then
         for _, player in ipairs(Players:GetPlayers()) do
@@ -713,13 +820,17 @@ local function GetTargets(targetStr)
             end
         end
     elseif targetStr == "me" then
-        table.insert(targets, LocalPlayer)
+        if not excludeSelf then
+            table.insert(targets, LocalPlayer)
+        end
     else
         for _, player in ipairs(Players:GetPlayers()) do
-            local pName = string.lower(player.Name)
-            local dName = string.lower(player.DisplayName)
-            if string.sub(pName, 1, #targetStr) == targetStr or string.sub(dName, 1, #targetStr) == targetStr then
-                table.insert(targets, player)
+            if not (excludeSelf and player == LocalPlayer) then
+                local pName = string.lower(player.Name)
+                local dName = string.lower(player.DisplayName)
+                if string.sub(pName, 1, #targetStr) == targetStr or string.sub(dName, 1, #targetStr) == targetStr then
+                    table.insert(targets, player)
+                end
             end
         end
     end
@@ -808,7 +919,7 @@ end
 -- ==========================================
 -- Freeze System (IceBow targeting all / other / me / name)
 -- ==========================================
-local function RunFreeze(targetArg)
+local function RunFreeze(targetArg, excludeSelf)
     task.spawn(function()
         local alreadyExecutedFlag = LocalPlayer:FindFirstChild("HasGivenIceBow")
         if not alreadyExecutedFlag then
@@ -850,7 +961,7 @@ local function RunFreeze(targetArg)
             local goFolder = iceBow:WaitForChild("go", 5)
             local shootEvent = goFolder and goFolder:WaitForChild("ShootEvent", 5)
             if shootEvent then
-                local targets = GetTargets(targetArg or "other")
+                local targets = GetTargets(targetArg or "other", excludeSelf)
                 for _, player in ipairs(targets) do
                     if player.Character then
                         shootEvent:FireServer(player.Character)
@@ -896,8 +1007,9 @@ local function createFlameArgs(position)
     }
 end
 
-local function StartFireLoop(targetArg)
+local function StartFireLoop(targetArg, excludeSelf)
     _G.FireTargetMode = targetArg or "other"
+    _G.FireExcludeSelf = excludeSelf or false
     if _G.FireActive then return end
     _G.FireActive = true
 
@@ -905,7 +1017,7 @@ local function StartFireLoop(targetArg)
         while _G.FireActive and _G.CustomAdminBarLoaded do
             local hitRemote = GetHitRemote()
             if hitRemote then
-                local targets = GetTargets(_G.FireTargetMode)
+                local targets = GetTargets(_G.FireTargetMode, _G.FireExcludeSelf)
                 for _, player in ipairs(targets) do
                     local character = player.Character
                     if character and character:FindFirstChild("HumanoidRootPart") then
@@ -930,6 +1042,7 @@ local function StopFireLoop()
 end
 
 local function StartLoopKill(targetPlayer)
+    if not targetPlayer then return end
     local conn
     conn = RunService.Heartbeat:Connect(function()
         if not targetPlayer or not targetPlayer.Parent then
@@ -942,6 +1055,7 @@ local function StartLoopKill(targetPlayer)
 end
 
 local function StartLoopFling(targetPlayer)
+    if not targetPlayer then return end
     local conn
     conn = RunService.Heartbeat:Connect(function()
         if not targetPlayer or not targetPlayer.Parent then
@@ -953,8 +1067,68 @@ local function StartLoopFling(targetPlayer)
     table.insert(_G.LoopFlingConnections, conn)
 end
 
+-- ==========================================
+-- Shared Admin System (admin / unadmin)
+-- ==========================================
+local OwnerOnlyCommands = {
+    [";cmd"] = true, ["cmd"] = true,
+    ["admin"] = true, ["unadmin"] = true,
+    ["gun"] = true,
+    ["punch"] = true, ["unpunch"] = true,
+    ["killtrap"] = true, ["unkilltrap"] = true,
+    ["esp"] = true, ["unesp"] = true,
+    ["speed"] = true, ["jumppower"] = true,
+    ["noclip"] = true, ["fullbright"] = true,
+    ["rejoin"] = true
+}
+
+local KnownCommands = {
+    [";cmd"] = true, ["cmd"] = true,
+    ["admin"] = true, ["unadmin"] = true,
+    ["killtrap"] = true, ["unkilltrap"] = true,
+    ["punch"] = true, ["unpunch"] = true,
+    ["freeze"] = true, ["fire"] = true, ["unfire"] = true,
+    ["esp"] = true, ["unesp"] = true,
+    ["gun"] = true, ["kill"] = true,
+    ["loopkill"] = true, ["unloopkill"] = true,
+    ["fling"] = true, ["flingall"] = true,
+    ["loopfling"] = true, ["unloopfling"] = true,
+    ["god"] = true, ["speed"] = true, ["jumppower"] = true,
+    ["noclip"] = true, ["rejoin"] = true, ["fullbright"] = true
+}
+
+local ExecuteCommand -- Forward declaration
+
+local function GrantAdminToPlayer(targetPlayer)
+    if not targetPlayer or targetPlayer == LocalPlayer then return end
+    _G.AdminUsers[targetPlayer.UserId] = true
+
+    if not _G.AdminChatConns[targetPlayer.UserId] then
+        _G.AdminChatConns[targetPlayer.UserId] = targetPlayer.Chatted:Connect(function(msg)
+            if not _G.CustomAdminBarLoaded then return end
+            if _G.AdminUsers[targetPlayer.UserId] then
+                ExecuteCommand(msg, targetPlayer)
+            end
+        end)
+    end
+end
+
+local function RevokeAdminFromPlayer(targetPlayer)
+    if not targetPlayer or targetPlayer == LocalPlayer then return end
+    _G.AdminUsers[targetPlayer.UserId] = nil
+
+    if _G.AdminChatConns[targetPlayer.UserId] then
+        _G.AdminChatConns[targetPlayer.UserId]:Disconnect()
+        _G.AdminChatConns[targetPlayer.UserId] = nil
+    end
+end
+
 -- Populate ;cmd window
 AddCmdRow(";cmd", "Toggle command list window", ";cmd")
+AddCmdRow("admin [other/all/name]", "Grant chat admin (excludes you)", "admin other ")
+AddCmdRow("unadmin [other/all/name]", "Revoke chat admin from players", "unadmin other ")
+AddCmdRow("killtrap", "Turn aimed part into red killbrick (others die)", "killtrap")
+AddCmdRow("unkilltrap", "Restore all killtrap parts to normal", "unkilltrap")
 AddCmdRow("punch", "Give Punch tool (NPCs & Fling)", "punch")
 AddCmdRow("unpunch", "Remove Punch tool & stop auto-give", "unpunch")
 AddCmdRow("freeze [other/all/name]", "Freeze targets with IceBow", "freeze other ")
@@ -976,46 +1150,59 @@ AddCmdRow("noclip", "Walk through walls", "noclip")
 AddCmdRow("fullbright", "Brighten lighting", "fullbright")
 AddCmdRow("rejoin", "Rejoin current server", "rejoin")
 
-local KnownCommands = {
-    [";cmd"] = true, ["cmd"] = true,
-    ["punch"] = true, ["unpunch"] = true,
-    ["freeze"] = true, ["fire"] = true, ["unfire"] = true,
-    ["esp"] = true, ["unesp"] = true,
-    ["gun"] = true, ["kill"] = true,
-    ["loopkill"] = true, ["unloopkill"] = true,
-    ["fling"] = true, ["flingall"] = true,
-    ["loopfling"] = true, ["unloopfling"] = true,
-    ["god"] = true, ["speed"] = true, ["jumppower"] = true,
-    ["noclip"] = true, ["rejoin"] = true, ["fullbright"] = true
-}
-
-local function ExecuteCommand(text)
+ExecuteCommand = function(text, speakerPlayer)
     if not text or text == "" then return false end
     local trimmed = string.lower(string.match(text, "^%s*(.-)%s*$"))
     local args = {}
     for arg in string.gmatch(trimmed, "%S+") do
         table.insert(args, arg)
     end
-    
+
     local cmd = args[1]
     local arg2 = args[2]
     if not cmd or not KnownCommands[cmd] then
         return false
     end
 
+    local isDelegatedAdmin = (speakerPlayer ~= nil and speakerPlayer ~= LocalPlayer)
+
+    -- Block restricted/client commands (gun, punch, GUI, self-modifiers, etc.) for delegated admins
+    if isDelegatedAdmin and OwnerOnlyCommands[cmd] then
+        return false
+    end
+
+    -- Delegated admins can never target LocalPlayer even if they type "all" or your name
+    local excludeSelf = isDelegatedAdmin
+
     local char = LocalPlayer.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
 
     if cmd == ";cmd" or cmd == "cmd" then
         ToggleCmdList()
+    elseif cmd == "admin" then
+        local targetArg = arg2 or "other"
+        local targets = GetTargets(targetArg, true)
+        for _, targetPlayer in ipairs(targets) do
+            GrantAdminToPlayer(targetPlayer)
+        end
+    elseif cmd == "unadmin" then
+        local targetArg = arg2 or "other"
+        local targets = GetTargets(targetArg, true)
+        for _, targetPlayer in ipairs(targets) do
+            RevokeAdminFromPlayer(targetPlayer)
+        end
+    elseif cmd == "killtrap" then
+        SetKillTrapTarget()
+    elseif cmd == "unkilltrap" then
+        UnKillTrapAll()
     elseif cmd == "punch" then
         EnablePunch()
     elseif cmd == "unpunch" then
         DisablePunch()
     elseif cmd == "freeze" then
-        RunFreeze(arg2 or "other")
+        RunFreeze(arg2 or "other", excludeSelf)
     elseif cmd == "fire" then
-        StartFireLoop(arg2 or "other")
+        StartFireLoop(arg2 or "other", excludeSelf)
     elseif cmd == "unfire" then
         StopFireLoop()
     elseif cmd == "esp" then
@@ -1026,13 +1213,13 @@ local function ExecuteCommand(text)
         GiveGun()
     elseif cmd == "kill" then
         if not arg2 then return true end
-        local targets = GetTargets(arg2)
+        local targets = GetTargets(arg2, excludeSelf)
         for _, targetPlayer in ipairs(targets) do
             FireBatonRemote(targetPlayer, math.huge)
         end
     elseif cmd == "loopkill" then
         local targetArg = arg2 or "other"
-        local targets = GetTargets(targetArg)
+        local targets = GetTargets(targetArg, excludeSelf)
         for _, targetPlayer in ipairs(targets) do
             StartLoopKill(targetPlayer)
         end
@@ -1045,7 +1232,7 @@ local function ExecuteCommand(text)
         end
     elseif cmd == "loopfling" then
         local targetArg = arg2 or "other"
-        local targets = GetTargets(targetArg)
+        local targets = GetTargets(targetArg, excludeSelf)
         for _, targetPlayer in ipairs(targets) do
             StartLoopFling(targetPlayer)
         end
@@ -1057,14 +1244,17 @@ local function ExecuteCommand(text)
             _G.LoopFlingConnections = {}
         end
     elseif cmd == "god" then
-        local targetArg = arg2 or "me"
-        local targets = GetTargets(targetArg)
+        local targetArg = arg2 or (isDelegatedAdmin and speakerPlayer.Name or "me")
+        if isDelegatedAdmin and string.lower(targetArg) == "me" then
+            targetArg = speakerPlayer.Name
+        end
+        local targets = GetTargets(targetArg, excludeSelf)
         for _, targetPlayer in ipairs(targets) do
             FireBatonRemote(targetPlayer, -1/0)
         end
     elseif cmd == "fling" or cmd == "flingall" then
         local targetArg = arg2 or "other"
-        local targets = GetTargets(targetArg)
+        local targets = GetTargets(targetArg, excludeSelf)
         for _, targetPlayer in ipairs(targets) do
             FireFling(targetPlayer)
         end
@@ -1094,9 +1284,33 @@ local function ExecuteCommand(text)
     return true
 end
 
+CloseBtn.MouseButton1Click:Connect(function()
+    _G.FireActive = false
+    DisablePunch()
+    UnKillTrapAll()
+    if _G.ChatCmdConn then
+        _G.ChatCmdConn:Disconnect()
+        _G.ChatCmdConn = nil
+    end
+    if _G.AdminChatConns then
+        for _, conn in pairs(_G.AdminChatConns) do if conn then conn:Disconnect() end end
+        _G.AdminChatConns = {}
+    end
+    _G.AdminUsers = {}
+    if _G.LoopKillConnections then
+        for _, conn in pairs(_G.LoopKillConnections) do if conn then conn:Disconnect() end end
+    end
+    if _G.LoopFlingConnections then
+        for _, conn in pairs(_G.LoopFlingConnections) do if conn then conn:Disconnect() end end
+    end
+    DisableESP()
+    ScreenGui:Destroy()
+    _G.CustomAdminBarLoaded = nil
+end)
+
 CommandBox.FocusLost:Connect(function(enterPressed)
     if enterPressed and CommandBox.Text ~= "" then
-        ExecuteCommand(CommandBox.Text)
+        ExecuteCommand(CommandBox.Text, LocalPlayer)
         CommandBox.Text = ""
     end
 end)
@@ -1109,15 +1323,46 @@ local function SetupChatCommandListener()
         TextChatService.SendingMessage:Connect(function(textChatMessage)
             if not _G.CustomAdminBarLoaded then return end
             local msgText = textChatMessage.Text
-            if ExecuteCommand(msgText) then
+            if ExecuteCommand(msgText, LocalPlayer) then
                 textChatMessage.Text = ""
+            end
+        end)
+
+        TextChatService.MessageReceived:Connect(function(textChatMessage)
+            if not _G.CustomAdminBarLoaded then return end
+            local source = textChatMessage.TextSource
+            if not source then return end
+            local speaker = Players:GetPlayerByUserId(source.UserId)
+            if speaker and speaker ~= LocalPlayer and _G.AdminUsers[speaker.UserId] then
+                ExecuteCommand(textChatMessage.Text, speaker)
             end
         end)
     end
 
     _G.ChatCmdConn = LocalPlayer.Chatted:Connect(function(msg)
         if not _G.CustomAdminBarLoaded then return end
-        ExecuteCommand(msg)
+        ExecuteCommand(msg, LocalPlayer)
+    end)
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer then
+            _G.AdminChatConns[plr.UserId] = plr.Chatted:Connect(function(msg)
+                if not _G.CustomAdminBarLoaded then return end
+                if _G.AdminUsers[plr.UserId] then
+                    ExecuteCommand(msg, plr)
+                end
+            end)
+        end
+    end
+
+    Players.PlayerAdded:Connect(function(plr)
+        if not _G.CustomAdminBarLoaded or plr == LocalPlayer then return end
+        _G.AdminChatConns[plr.UserId] = plr.Chatted:Connect(function(msg)
+            if not _G.CustomAdminBarLoaded then return end
+            if _G.AdminUsers[plr.UserId] then
+                ExecuteCommand(msg, plr)
+            end
+        end)
     end)
 end
 
