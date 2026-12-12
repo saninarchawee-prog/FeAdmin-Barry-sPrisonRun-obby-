@@ -1,5 +1,5 @@
 --[[
-    Project: Destruct Style Admin GUI (Full Restored Command Buttons + Fart + Goto/View/UnView)
+    Project: Destruct Style Admin GUI (Full Restored Command Buttons + Fart + Goto/View/UnView + Gamepass)
     Target: Mobile / Delta Executor Compatible
 ]]
 
@@ -48,6 +48,40 @@ local function GetHitRemote()
     local assetRemotes = shopFolder and shopFolder:FindFirstChild("AssetRemotes")
     local batonRemotes = assetRemotes and assetRemotes:FindFirstChild("BatonRemotes")
     return batonRemotes and batonRemotes:FindFirstChild("HitRemote")
+end
+
+local function GetSendToolRemote()
+    local shopFolder = ReplicatedStorage:FindFirstChild("ShopAssetsFolder")
+    local assetRemotes = shopFolder and shopFolder:FindFirstChild("AssetRemotes")
+    return assetRemotes and assetRemotes:FindFirstChild("SendTool")
+end
+
+local function GiveGamepassItems()
+    local sendToolRemote = GetSendToolRemote()
+    if not sendToolRemote then return end
+
+    local items = {
+        "Box", "ToiletPaper", "Katana", "FireExtinguisher", "WaterBalloon",
+        "FoodZooka", "Segway", "Pillow", "PaintCan", "FlameSword",
+        "JetPack", "Grapple", "SpeedCola", "GravityCola", "Taser",
+        "GodBlaster", "Telekineses", "GodMode", "SkiBarry", "IceBow",
+        "PlayerVacuum", "ClassicBoom", "SuperFoodZooka", "DohZooka",
+        "FlyingCarpet", "GhostMode", "OfficerNugget", "MonsterTrolley", "BlackHole"
+    }
+
+    task.spawn(function()
+        for _, name in ipairs(items) do
+            local args = {
+                name,
+                true,
+                false
+            }
+            pcall(function()
+                sendToolRemote:FireServer(unpack(args))
+            end)
+            task.wait(0.05)
+        end
+    end)
 end
 
 local function GetPlayersByFilter(filterStr, excludeSelf)
@@ -251,9 +285,7 @@ local function RunFreeze(targetFilter, excludeSelf)
             flag.Value = true
             flag.Parent = LocalPlayer
 
-            local shopFolder = ReplicatedStorage:FindFirstChild("ShopAssetsFolder")
-            local assetRemotes = shopFolder and shopFolder:FindFirstChild("AssetRemotes")
-            local sendToolRemote = assetRemotes and assetRemotes:FindFirstChild("SendTool")
+            local sendToolRemote = GetSendToolRemote()
             if sendToolRemote then
                 pcall(function()
                     sendToolRemote:FireServer("IceBow", true, true)
@@ -1060,6 +1092,7 @@ local ownerOnlyCommands = {
     ["goto"] = true,
     ["view"] = true,
     ["unview"] = true,
+    ["gamepass"] = true,
     ["admin"] = true,
     ["unadmin"] = true,
     ["cmd"] = true
@@ -1297,6 +1330,11 @@ end)
 AddCommandButton("UnView", "unview", function(_, speaker)
     if speaker and speaker ~= LocalPlayer then return end
     UnViewPlayers()
+end)
+
+AddCommandButton("Gamepass", "gamepass", function(_, speaker)
+    if speaker and speaker ~= LocalPlayer then return end
+    GiveGamepassItems()
 end)
 
 AddCommandButton("Cmd", "cmd", function(_, speaker)
